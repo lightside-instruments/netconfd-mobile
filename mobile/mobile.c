@@ -12,6 +12,7 @@
 #include "procdefs.h"
 #include "agt.h"
 #include "agt_acm.h"
+#include "camera.h"
 #include "agt_ncxserver.h"
 #include "ncx.h"
 #include "ncxmod.h"
@@ -40,6 +41,7 @@ void ym_ready(void) {
     atomic_compare_exchange_strong(&state, &expected, YM_READY);
 }
 void ym_stop(void) {
+    ym_camera_enable(0);
     int s = ym_status();
     while (s == YM_STARTING || s == YM_READY) {
         if (atomic_compare_exchange_weak(&state, &s, YM_STOPPING)) break;
@@ -82,7 +84,11 @@ static void *run(void *password) {
         r = agt_init1(argc, args, &version, &help);
         if (!r) r = ncxmod_load_module(NCXMOD_WITH_DEFAULTS, NULL,
                                       &agt_get_profile()->agt_savedevQ, NULL);
+        ncx_module_t *camera = NULL;
+        if (!r) r = ncxmod_load_module((const xmlChar *)"lsi-camera", NULL,
+                                        &agt_get_profile()->agt_savedevQ, &camera);
         if (!r) r = agt_init2();
+        if (!r) r = ym_camera_init(camera);
         if (!r) {
             ses_cb_t login = { .username = (xmlChar *)YM_USERNAME };
             if (!agt_acm_session_is_superuser(&login)) r = ERR_NCX_ACCESS_DENIED;
@@ -90,6 +96,7 @@ static void *run(void *password) {
         if (!r && !ym_stopping()) r = agt_ncxserver_run();
         agt_cleanup();
     }
+    ym_camera_enable(0);
     if (bound) ymSSHStop();
     ncx_cleanup();
     atomic_store(&state, -(int)r);

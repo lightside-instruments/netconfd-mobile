@@ -1,3 +1,17 @@
+netconfd-mobile (0.3) UNRELEASED; urgency=medium
+
+  * Added the lsi-camera YANG module and JPEG capture using Android
+    Camera2 and iPhone AVFoundation.
+  * List available cameras without taking photos or enabling sharing.
+  * Allow independent sharing of the rear and front cameras.
+  * Remember Android camera selections and keep shared cameras available
+    through the foreground service when background operation is enabled.
+  * Fixed truncated NETCONF replies when the SSH bridge reads slowly.
+  * Added tests for camera discovery, filtered and repeated image reads,
+    revocation during capture, restart and large replies over SSH.
+
+ -- Vladimir Vassilev <vladimir@lightside-instruments.com>  Fri, 18 Dec 2026 15:52:29 +0100
+
 netconfd-mobile (0.2) UNRELEASED; urgency=medium
 
   * Changed the SSH username from instrument to netconf and configured

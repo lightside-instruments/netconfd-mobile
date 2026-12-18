@@ -3,6 +3,8 @@ package com.lsi.netconfd
 import android.app.*
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.content.pm.PackageManager
 import android.os.*
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -14,6 +16,8 @@ internal object NativeAgent {
     external fun startAgent(modules: String, dir: String, key: String, port: Int,
                             password: ByteArray, idleTimeout: Int): Int
     external fun stopAgent()
+    external fun cameraInventory(lenses: Int)
+    external fun shareCameras(lenses: Int)
     external fun agentStatus(): Int
     external fun agentPort(): Int
     external fun ipv4Interfaces(): String?
@@ -21,7 +25,8 @@ internal object NativeAgent {
 }
 
 internal class AgentRequest(val key: String, val password: ByteArray, val port: Int,
-                            val idle: Int, val background: Boolean, val wake: Boolean) {
+                            val idle: Int, val background: Boolean, val wake: Boolean,
+                            var lenses: Int) {
     val methods = when {
         password.isEmpty() -> "Public key"
         key.isEmpty() -> "Password"
@@ -60,6 +65,23 @@ class NetconfdService : Service() {
             }
         }
 
+        internal fun setCameras(lenses: Int): Boolean {
+            val service = instance ?: return false
+            val config = request ?: return false
+            if (NativeAgent.agentStatus() != 2) return false
+            if (lenses != 0 && !service.hasCameraPermission()) return false
+            if (lenses == 0) CameraBridge.share(service.application, 0)
+            try {
+                service.foreground(lenses)
+            } catch (e: SecurityException) {
+                if (lenses == 0) stop()
+                return false
+            }
+            config.lenses = lenses
+            if (lenses != 0) CameraBridge.share(service.application, lenses)
+            return true
+        }
+
         internal fun stop() {
             request?.password?.fill(0)
             request = null
@@ -90,6 +112,33 @@ class NetconfdService : Service() {
             .build()
     }
 
+    private fun hasCameraPermission() =
+        checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    // Request camera privileges only from a visible activity with camera access.
+    private fun serviceNotification(lenses: Int): Notification {
+        val label = when (lenses) {
+            CameraBridge.REAR -> "Rear camera"
+            CameraBridge.FRONT -> "Front camera"
+            CameraBridge.REAR or CameraBridge.FRONT -> "Rear and front cameras"
+            else -> "NETCONF over SSH"
+        }
+        val details = if (runningPort == 0) "Starting SSH server…" else "TCP $runningPort"
+        return notification("$label · $details")
+    }
+
+    private fun foreground(lenses: Int) {
+        val notice = serviceNotification(lenses)
+        if (Build.VERSION.SDK_INT >= 29) {
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (Build.VERSION.SDK_INT >= 30 && lenses != 0)
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            startForeground(ID, notice, types)
+        } else {
+            startForeground(ID, notice)
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
             stop()
@@ -100,9 +149,16 @@ class NetconfdService : Service() {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL, "NETCONF server", NotificationManager.IMPORTANCE_LOW))
         }
-        startForeground(ID, notification("Starting SSH server…"))
         instance = this
         val config = request
+        if (!hasCameraPermission()) config?.lenses = 0
+        try {
+            foreground(config?.lenses ?: 0)
+        } catch (e: SecurityException) {
+            failure = "Android denied foreground camera access. Check app permissions and restart."
+            stop()
+            return START_NOT_STICKY
+        }
         if (config == null) {
             shutdown()
             return START_NOT_STICKY
@@ -148,7 +204,11 @@ class NetconfdService : Service() {
             }
             if (state == 2 && runningPort == 0) {
                 runningPort = NativeAgent.agentPort()
-                startForeground(ID, notification("NETCONF over SSH · TCP $runningPort"))
+                CameraBridge.share(application, config.lenses)
+                if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                    PackageManager.PERMISSION_GRANTED) {
+                    getSystemService(NotificationManager::class.java).notify(ID, serviceNotification(config.lenses))
+                }
                 getSharedPreferences("MainActivity", MODE_PRIVATE).edit()
                     .putString("publicKey", config.key).putString("port", config.port.toString())
                     .putInt("idle", config.idle).putBoolean("background", config.background)
@@ -159,6 +219,7 @@ class NetconfdService : Service() {
     }
 
     private fun extract(name: String, dest: File) {
+        if (name.endsWith(".LICENSE")) return
         if (name.endsWith(".yang")) {
             assets.open(name).use { input -> dest.outputStream().use { input.copyTo(it) } }
         } else {
@@ -169,6 +230,7 @@ class NetconfdService : Service() {
 
     private fun shutdown() {
         main.removeCallbacks(monitor)
+        CameraBridge.share(application, 0)
         NativeAgent.stopAgent()
         wakeLock?.release()
         wakeLock = null
@@ -183,6 +245,7 @@ class NetconfdService : Service() {
             request?.password?.fill(0)
             request = null
             main.removeCallbacks(monitor)
+            CameraBridge.share(application, 0)
             NativeAgent.stopAgent()
             wakeLock?.release()
             wakeLock = null

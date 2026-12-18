@@ -15,6 +15,39 @@ import com.lsi.netconfd.NativeAgent.hostFingerprint
 import com.lsi.netconfd.NativeAgent.ipv4Interfaces
 
 class MainActivity : AppCompatActivity() {
+    private lateinit var cameras: LinearLayout
+    private lateinit var allowCamera: Button
+    private lateinit var rear: CheckBox
+    private lateinit var front: CheckBox
+
+    private fun selectedCameras() =
+        (if (rear.isChecked) CameraBridge.REAR else 0) or
+        (if (front.isChecked) CameraBridge.FRONT else 0)
+
+    private fun saveCameras(mask: Int) {
+        if (agentStatus() == 2 && !NetconfdService.setCameras(mask)) {
+            refreshCameras()
+            android.widget.Toast.makeText(this, R.string.camera_denied, android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        getPreferences(MODE_PRIVATE).edit().putInt("lenses", mask).apply()
+    }
+
+    private fun refreshCameras() {
+        val allowed = checkSelfPermission(android.Manifest.permission.CAMERA) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        allowCamera.visibility = if (allowed) View.GONE else View.VISIBLE
+        val hasRear = CameraBridge.available(this, CameraBridge.REAR)
+        val hasFront = CameraBridge.available(this, CameraBridge.FRONT)
+        NativeAgent.cameraInventory((if (hasRear) CameraBridge.REAR else 0) or
+            (if (hasFront) CameraBridge.FRONT else 0))
+        rear.isEnabled = allowed && hasRear
+        front.isEnabled = allowed && hasFront
+        val saved = NetconfdService.request?.lenses ?: getPreferences(MODE_PRIVATE).getInt("lenses", 0)
+        rear.isChecked = rear.isEnabled && saved and CameraBridge.REAR != 0
+        front.isChecked = front.isEnabled && saved and CameraBridge.FRONT != 0
+    }
+
     private lateinit var idle: EditText
     private lateinit var background: CheckBox
     private lateinit var wake: CheckBox
@@ -63,6 +96,7 @@ class MainActivity : AppCompatActivity() {
             val config = NetconfdService.request
             val preparing = config != null && state <= 0
             refreshInterfaces(state)
+            cameras.visibility = if (preparing || state == 1 || state == 3) View.GONE else View.VISIBLE
             val message = when {
                 preparing -> "Preparing YANG modules…"
                 state == 1 -> "Starting…"
@@ -142,6 +176,32 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        allowCamera = Button(this).apply {
+            setText(R.string.allow_camera)
+            setOnClickListener { requestPermissions(arrayOf(android.Manifest.permission.CAMERA), 831) }
+        }
+        rear = CheckBox(this).apply {
+            setText(R.string.share_rear)
+            tag = "rear"
+            isSaveEnabled = false
+        }
+        front = CheckBox(this).apply {
+            setText(R.string.share_front)
+            tag = "front"
+            isSaveEnabled = false
+        }
+        cameras = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply {
+                setText(R.string.camera_notice)
+            })
+            addView(allowCamera)
+            addView(rear)
+            addView(front)
+        }
+        for (button in listOf(rear, front)) button.setOnClickListener {
+            saveCameras(selectedCameras())
+        }
         toggle = Button(this)
         key.tag = "publicKey"
         password.tag = "password"
@@ -166,6 +226,7 @@ class MainActivity : AppCompatActivity() {
             addView(this@MainActivity.background)
             addView(wake)
             addView(notifications)
+            addView(cameras)
             addView(status)
             addView(toggle)
         }
@@ -203,15 +264,26 @@ class MainActivity : AppCompatActivity() {
                 val secret = password.text.toString().toByteArray(Charsets.UTF_8)
                 password.text.clear()
                 NetconfdService.start(this, AgentRequest(publicKey, secret, number, seconds,
-                    background.isChecked, background.isChecked && wake.isChecked))
+                    background.isChecked, background.isChecked && wake.isChecked, selectedCameras()))
                 status.removeCallbacks(update)
                 update.run()
             }
         }
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>,
+                                            grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 831) {
+            refreshCameras()
+            if (grantResults.firstOrNull() != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                android.widget.Toast.makeText(this, R.string.camera_denied, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        refreshCameras()
         notifications.visibility = if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
                 android.content.pm.PackageManager.PERMISSION_GRANTED) View.VISIBLE else View.GONE

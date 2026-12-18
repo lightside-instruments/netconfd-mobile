@@ -1,4 +1,4 @@
-# netconfd-mobile-0.2
+# netconfd-mobile-0.3
 
 The app embeds yuma123 2.15, the open-source NETCONF implementation maintained by Lightside Instruments. Android uses Kotlin and JNI. iPhone uses SwiftUI and the same C agent. Both use Go's golang.org/x/crypto/ssh for the SSH server.
 
@@ -32,9 +32,86 @@ Android starts a foreground service when you tap **Start agent**. **Keep running
 
 The NETCONF idle timeout defaults to 3600 seconds. Set it to 0 to disable idle expiry or enter 10–360000 seconds. This setting applies to the agent and does not change client timeouts.
 
+## Take a photo with NETCONF
+
+The agent advertises [lsi-camera.yang](yang/lsi-camera.yang), revision
+2022-03-07, from Lightside Instruments' lsi-camera 1.0 release. Its
+[license](yang/lsi-camera.LICENSE) accompanies the model. The data is
+read-only. Use `<get>` to retrieve it. There is no capture RPC.
+
+Start the agent and list the detected cameras in yangcli, even when
+camera sharing is off.
+
+```
+xget /cameras/camera/name
+```
+
+The result includes `rear` and `front` when present. This query does
+not take a photo. To allow image reads, follow these steps.
+
+1. Tap **Allow camera access** if prompted.
+2. Select **Share rear camera**, **Share front camera**, or both.
+   Only selected cameras provide an `image` leaf.
+3. On Android, select cameras before starting the agent or while it runs.
+   The app remembers your selection for future starts. With **Keep running
+   when locked or in the background** enabled, the foreground service keeps
+   the selected cameras available when you switch apps or lock the screen.
+   Uncheck both cameras to stop sharing without stopping NETCONF. Stopping
+   the service ends access until you start it again.
+4. On iPhone, keep the app visible and unlocked. Leaving the app clears
+   camera sharing.
+
+**A full `<get/>` takes one photo per shared camera.** Any authenticated
+client can request photos while sharing is on. To list names without
+taking photos, use this subtree filter inside `<get>`.
+
+```xml
+<filter type="subtree">
+  <cameras xmlns="urn:lsi:params:xml:ns:yang:lsi-camera">
+    <camera><name/></camera>
+  </cameras>
+</filter>
+```
+
+To take a rear camera photo, send the following RPC through a NETCONF
+client. Replace `rear` with `front` to choose the front camera.
+
+```xml
+<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="42">
+  <get>
+    <filter type="subtree">
+      <cameras xmlns="urn:lsi:params:xml:ns:yang:lsi-camera">
+        <camera><name>rear</name><image/></camera>
+      </cameras>
+    </filter>
+  </get>
+</rpc>
+```
+
+The `image` leaf contains a Base64-encoded JPEG. The app does not save
+the picture to the photo library. An unavailable camera, capture timeout
+or JPEG larger than 4 MiB can leave the optional image absent. The
+agent handles requests serially, so other RPCs can wait during capture.
+
+To save the photo from a single XML reply in `reply.xml` without NETCONF
+framing, run the following on the client.
+
+```sh
+python3 - <<'PY'
+import base64
+from pathlib import Path
+import xml.etree.ElementTree as ET
+reply = ET.parse("reply.xml")
+text = reply.findtext(".//{urn:lsi:params:xml:ns:yang:lsi-camera}image")
+if not text:
+    raise SystemExit("No image returned. Check sharing and camera availability.")
+Path("photo.jpg").write_bytes(base64.b64decode(text))
+PY
+```
+
 ## Architecture
 
-The native worker starts one yuma123 agent. Its socket named `s` in the app's private directory trusts the local SSH subsystem and must never be exposed directly. The transport permits up to four simultaneous connections, one session channel per connection and only the netconf subsystem. The server imposes a 15-second deadline through authentication and subsystem selection. The C API also retains a private-only entry point for tests. Camera and sensor instrumentation are outside this release.
+The native worker starts one yuma123 agent. Its socket named `s` in the app's private directory trusts the local SSH subsystem and must never be exposed directly. The transport permits up to four simultaneous connections, one session channel per connection and only the netconf subsystem. The server imposes a 15-second deadline through authentication and subsystem selection. The C API also retains a private-only entry point for tests.
 
 ## Source layout
 
@@ -52,7 +129,11 @@ echo '363fba40403d55ab1115a0716bea87fbf14bd180ccc6832512bccca0eb0437f7  yuma123-
 tar xzf yuma123-2.15.tar.gz
 ```
 
-CMake builds the agent and NCX sources listed in the yuma123 makefiles. Mobile adaptations in port.cmake apply to generated copies. Review those substitutions after upgrading yuma123. No system daemon or shell process is launched. The app uses one private writable directory for yuma123 state. The socket path, including the directory and /s, must fit in sockaddr_un.sun_path.
+CMake builds the agent and NCX sources listed in the yuma123 makefiles. Mobile adaptations in port.cmake apply to generated copies.
+The mobile build substitutes socket_writer.c for the 2.15 send_buff.c to
+handle partial writes and wait for the SSH bridge when its socket fills.
+A stalled write can delay other sessions for up to five seconds before
+the agent shuts down the affected socket. Review those substitutions after upgrading yuma123. No system daemon or shell process is launched. The app uses one private writable directory for yuma123 state. The socket path, including the directory and /s, must fit in sockaddr_un.sun_path.
 
 Install Go 1.27.5 and put go on PATH for Gradle, CMake and Xcode. The locked Go dependencies are under mobile/ssh. Run `go mod download` there before offline builds.
 
@@ -89,7 +170,10 @@ cmake --build build/host --target smoke
 timeout 18 python3 mobile/test_agent.py build/host/smoke "$PWD/../yuma123-2.15/netconf/modules"
 ```
 
-The test simulates a trusted subsystem inside a temporary directory. It checks NETCONF 1.0 hello, get, close-session, shutdown and restart. The second session sends hello and get in a single write. To exercise the Android module selection after building the APK, pass "$PWD/app/build/generated/yangAssets/modules" as the final argument.
+The test simulates a trusted subsystem inside a temporary directory. It checks NETCONF 1.0 hello, get, close-session, shutdown and restart. The host smoke executable uses synthetic binary fixtures to check camera
+advertisement, name-only queries, filtered image reads, fresh data, slow readers,
+revocation during capture and sharing reset on restart. The second session sends hello and get in a
+single write. Verify actual JPEG capture on a phone using the RPC above. To exercise the Android module selection after building the APK, pass "$PWD/app/build/generated/yangAssets/modules" as the final argument.
 
 Run the SSH test on an isolated development host. It temporarily binds TCP 830 and 10830 and uses ephemeral test credentials.
 

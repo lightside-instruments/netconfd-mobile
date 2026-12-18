@@ -1,38 +1,44 @@
-# netconfd-mobile-0.2
+# netconfd-mobile-0.3
 
-Android and iPhone use version 0.2, build 3, and retain the identifier
-`com.lsi.netconfd`. Both embed the released yuma123 2.15 agent maintained
-by Lightside Instruments. Platform adaptations apply to build copies.
+Version 0.3 adds camera discovery and JPEG capture over NETCONF. Android
+and iPhone use build 4 and retain the identifier `com.lsi.netconfd`.
+The app embeds the released yuma123 2.15 agent maintained by Lightside
+Instruments. The SSH username remains `netconf`.
 
-## Upgrading from 0.1
+## Upgrading from 0.2
 
-Change the SSH username in your NETCONF client from `instrument` to
-`netconf`. The agent gives this account NETCONF superuser access.
-Review the saved public key before starting the server.
+Camera sharing is off by default. The agent advertises
+[lsi-camera](mobile/yang/lsi-camera.yang) revision 2022-03-07.
+List the detected cameras without taking pictures in yangcli.
 
-- Use an Ed25519 key, an RSA key of at least 2048 bits with SHA-2 signatures,
-  or a password for the current run. If both a key and a password are set,
-  either one grants access. Clear the saved key for password-only login.
-- Check the displayed IPv4 addresses, TCP port and SSH host fingerprint.
-  The server listens on all IPv4 interfaces. It tries port 10830 if the
-  default port 830 is unavailable.
-- The NETCONF idle timeout defaults to 3600 seconds. Use 0 to disable it.
+```
+xget /cameras/camera/name
+```
 
-## Screen lock and background operation
+Grant camera access and select the cameras to share. Read the rear camera
+with the following command, or substitute `front`.
 
-Android keeps the agent running by default when the screen locks or the
-app moves to the background. Stop the agent in the app or from its
-notification. The optional CPU wake lock uses additional battery power.
-Network changes and system power management can still interrupt sessions.
+```
+xget /cameras/camera[name='rear']/image
+```
 
-On iPhone, the agent prevents automatic screen lock while running in the
-foreground. Locking the phone manually or leaving the app stops the agent.
+**An unfiltered NETCONF get takes a photo with every shared camera.**
+Any authenticated client can read shared images. Check automated polling
+before enabling access. A name-only request returns no images.
 
-## Builds and testing
+Android remembers the selected cameras for subsequent starts. When
+background operation is enabled, sharing can continue with the screen
+locked. Uncheck both cameras to disable sharing while keeping NETCONF
+running. On iPhone, leaving the foreground clears camera sharing.
 
-See the [build, connection and test instructions](mobile/README.md).
-The Android debug APK is installable for testing. The unsigned release APK
-requires a distribution signature. Validate the iPhone target in Xcode
-on a physical device before distribution.
+## Builds and verification
 
-Camera and sensor instrumentation are outside this release.
+See the [build, connection and test instructions](mobile/README.md) for
+the XML request, JPEG decoding and integration tests. The mobile socket
+writer now waits for space during large replies. A stalled transfer closes
+the affected connection instead of returning a partial image as valid XML.
+
+The debug APK is installable for testing. The unsigned release APK needs
+a distribution signature. Verify camera capture during screen lock on
+the target Android device and validate the iPhone build with Xcode before
+distribution.

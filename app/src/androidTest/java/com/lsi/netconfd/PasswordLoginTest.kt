@@ -25,6 +25,8 @@ class PasswordLoginTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("MainActivity", Context.MODE_PRIVATE)
         val saved = prefs.all
+        // Never inherit the user's camera selection in authentication tests.
+        prefs.edit().remove("lenses").commit()
         // Optional external SSH test. Only a temporary public key crosses ADB.
         val testKey = InstrumentationRegistry.getArguments().getString("testEd25519")
         val done = File(context.cacheDir, "netconf-test-done")
@@ -70,6 +72,11 @@ class PasswordLoginTest {
                 assertTrue(expected.isNotEmpty())
                 assertTrue("Missing active IPv4 interface", expected.all { status.contains(it) })
                 assertTrue(status.contains("127.0.0.1 (this phone only)"))
+                scenario.onActivity {
+                    for (lens in listOf("rear", "front")) {
+                        assertFalse(it.window.decorView.findViewWithTag<CheckBox>(lens).isChecked)
+                    }
+                }
                 if (testKey != null) {
                     val until = SystemClock.elapsedRealtime() + 45000
                     while (!done.exists() && SystemClock.elapsedRealtime() < until) SystemClock.sleep(200)
@@ -95,7 +102,7 @@ class PasswordLoginTest {
             InstrumentationRegistry.getInstrumentation().runOnMainSync { NetconfdService.stop() }
             done.delete()
             val editor = prefs.edit()
-            for (name in listOf("publicKey", "port", "background", "wake", "idle")) {
+            for (name in listOf("publicKey", "port", "background", "wake", "idle", "lenses")) {
                 when (val original = saved[name]) {
                     is String -> editor.putString(name, original)
                     is Boolean -> editor.putBoolean(name, original)

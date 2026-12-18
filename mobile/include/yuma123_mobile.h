@@ -17,6 +17,13 @@ int ym_port(void);
 const char *ym_fingerprint(void);
 // Caller frees the returned text. NULL indicates an enumeration failure.
 char *ym_ipv4_interfaces(void);
+
+enum { YM_REAR = 1, YM_FRONT = 2 };
+// Report detected hardware independently of permission to capture.
+void ym_camera_inventory(int lenses);
+// Grant access to selected cameras for this run. Zero revokes it.
+void ym_camera_enable(int lenses);
+int ym_camera_allowed(int lens);
 void ym_stop(void);
 int ym_status(void); // negative on error
 #ifdef __cplusplus

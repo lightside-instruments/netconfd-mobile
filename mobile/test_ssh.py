@@ -1,4 +1,6 @@
 """Run with the Linux smoke binary and bundled modules. Requires Paramiko."""
+import base64
+import os
 import pathlib
 import socket
 import secrets
@@ -56,7 +58,7 @@ with tempfile.TemporaryDirectory() as directory, socket.socket() as occupied:
     args = [sys.argv[1], sys.argv[2], directory, "" if kind == "password" else public, requested]
     if use_password:
         args.append("--password-stdin")
-    proc = subprocess.Popen(args,
+    proc = subprocess.Popen(args, env=dict(os.environ, YM_TEST_CAMERA="1"),
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     previous = None
     try:
@@ -131,6 +133,11 @@ with tempfile.TemporaryDirectory() as directory, socket.socket() as occupied:
                     reply = read()
                     assert reply.find(f"{{{base}}}{result}") is not None, ET.tostring(reply)
                     if op == "get":
+                        images = reply.findall(".//{urn:lsi:params:xml:ns:yang:lsi-camera}image")
+                        assert len(images) == (0 if cycle else 2)
+                        for image in images:
+                            raw = base64.b64decode(image.text)
+                            assert len(raw) == 256 * 1024 and raw[-2:] == b"\xff\xd9"
                         monitoring = "{urn:ietf:params:xml:ns:yang:ietf-netconf-monitoring}"
                         users = reply.findall(f".//{monitoring}session/{monitoring}username")
                         assert any(user.text == "netconf" for user in users), [u.text for u in users]

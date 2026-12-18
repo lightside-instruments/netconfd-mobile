@@ -4,8 +4,19 @@
 #include "yuma123_mobile.h"
 
 static JavaVM *vm;
+static jclass camera;
+static jmethodID capture;
 extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *jvm, void *) {
     vm = jvm;
+    // Resolve app classes under the app class loader, before the native worker starts.
+    JNIEnv *env = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+    jclass local = env->FindClass("com/lsi/netconfd/CameraBridge");
+    if (!local) return JNI_ERR;
+    camera = static_cast<jclass>(env->NewGlobalRef(local));
+    if (!camera) return JNI_ERR;
+    capture = env->GetStaticMethodID(camera, "capture", "(I)[B");
+    if (!capture) return JNI_ERR;
     return JNI_VERSION_1_6;
 }
 
@@ -77,4 +88,40 @@ Java_com_lsi_netconfd_NativeAgent_ipv4Interfaces(JNIEnv *env, jobject) {
     jstring text = env->NewStringUTF(addresses);
     free(addresses);
     return text;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lsi_netconfd_NativeAgent_cameraInventory(JNIEnv *, jobject, jint lenses) {
+    ym_camera_inventory(lenses);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lsi_netconfd_NativeAgent_shareCameras(JNIEnv *, jobject, jint lenses) {
+    ym_camera_enable(lenses);
+}
+
+extern "C" int ym_capture_jpeg(int lens, unsigned char **bytes) {
+    JNIEnv *env = nullptr;
+    bool attach = vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_EDETACHED;
+    if (attach && vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return 0;
+    if (!env) return 0;
+    auto data = static_cast<jbyteArray>(env->CallStaticObjectMethod(camera, capture, lens));
+    int size = 0;
+    if (!env->ExceptionCheck() && data) {
+        int length = env->GetArrayLength(data);
+        if (length > 0 && length <= 4 * 1024 * 1024) {
+            *bytes = static_cast<unsigned char *>(malloc(length));
+            if (*bytes) {
+                env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte *>(*bytes));
+                size = length;
+            }
+        }
+        env->DeleteLocalRef(data);
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        size = 0;
+    }
+    if (attach) vm->DetachCurrentThread();
+    return size;
 }

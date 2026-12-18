@@ -1,3 +1,8 @@
 <resources>
     <string name="app_name">netconfd-mobile</string>
+    <string name="share_rear">Share rear camera</string>
+    <string name="share_front">Share front camera</string>
+    <string name="allow_camera">Allow camera access</string>
+    <string name="camera_denied">Camera access is off. Enable it in app permissions to share photos.</string>
+    <string name="camera_notice">Authenticated NETCONF clients can take photos with selected cameras while the agent runs, including when locked if background operation is enabled. A full get captures each selected camera. Selections are saved for future starts.</string>
 </resources>

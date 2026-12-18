@@ -1,14 +1,38 @@
-# netconfd-mobile-0.1
+# netconfd-mobile-0.2
 
-This release adds an SSH server to the embedded yuma123 2.15 NETCONF agent. Lightside Instruments maintains the open-source yuma123 branch. The C sources and YANG modules come from the released 2.15 archive. Platform adaptations apply only to build-directory copies.
+Android and iPhone use version 0.2, build 3, and retain the identifier
+`com.lsi.netconfd`. Both embed the released yuma123 2.15 agent maintained
+by Lightside Instruments. Platform adaptations apply to build copies.
 
-- Use one Ed25519 client public key and the username `instrument`.
-- The default TCP port is 830 with a fallback to 10830. The app displays the bound port and the host key fingerprint.
-- The server accepts only the SSH netconf subsystem. The internal Unix socket stays private.
-- Android keeps application ID `com.lsi.netconfd` and uses version code 2. The iPhone target uses the same bundle identifier.
+## Upgrading from 0.1
 
-See [build and connection instructions](mobile/README.md) for dependencies, SSH client setup and tests.
+Change the SSH username in your NETCONF client from `instrument` to
+`netconf`. The agent gives this account NETCONF superuser access.
+Review the saved public key before starting the server.
 
-## Review status
+- Use an Ed25519 key, an RSA key of at least 2048 bits with SHA-2 signatures,
+  or a password for the current run. If both a key and a password are set,
+  either one grants access. Clear the saved key for password-only login.
+- Check the displayed IPv4 addresses, TCP port and SSH host fingerprint.
+  The server listens on all IPv4 interfaces. It tries port 10830 if the
+  default port 830 is unavailable.
+- The NETCONF idle timeout defaults to 3600 seconds. Use 0 to disable it.
 
-This release is for inspection and device testing. It has no camera or sensor instrumentation. The iPhone target requires Xcode validation. Before distribution, verify foreground operation and background shutdown on physical devices and sign with the intended distribution identity.
+## Screen lock and background operation
+
+Android keeps the agent running by default when the screen locks or the
+app moves to the background. Stop the agent in the app or from its
+notification. The optional CPU wake lock uses additional battery power.
+Network changes and system power management can still interrupt sessions.
+
+On iPhone, the agent prevents automatic screen lock while running in the
+foreground. Locking the phone manually or leaving the app stops the agent.
+
+## Builds and testing
+
+See the [build, connection and test instructions](mobile/README.md).
+The Android debug APK is installable for testing. The unsigned release APK
+requires a distribution signature. Validate the iPhone target in Xcode
+on a physical device before distribution.
+
+Camera and sensor instrumentation are outside this release.

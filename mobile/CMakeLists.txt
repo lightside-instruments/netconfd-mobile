@@ -20,7 +20,7 @@ foreach(dir agt ncx)
   endforeach()
 endforeach()
 include(port.cmake)
-add_library(yuma123_mobile STATIC ${sources} mobile.c)
+add_library(yuma123_mobile STATIC ${sources} mobile.c interfaces.c)
 include(ssh.cmake)
 target_include_directories(yuma123_mobile PUBLIC include PRIVATE ${ROOT}/libssh2/include ${src}/agt ${src}/mgr ${src}/ncx ${src}/platform ${src}/ydump)
 target_compile_definitions(yuma123_mobile PRIVATE LIBXML2_ENABLED DISABLE_YUMA_INTERFACES NCXMOD_SIL_INSTALL_PATH="/nonexistent" SYSCONFDIR="/nonexistent" NETCONFMODULEDIR="/nonexistent" YUMA_DATAROOTDIR="/nonexistent")
@@ -44,12 +44,14 @@ if(IOS)
     XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/include/yuma123_mobile.h"
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.lsi.netconfd"
     XCODE_ATTRIBUTE_GENERATE_INFOPLIST_FILE YES
+    XCODE_ATTRIBUTE_MARKETING_VERSION "0.2"
+    XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION 3
     XCODE_ATTRIBUTE_INFOPLIST_KEY_CFBundleDisplayName "netconfd-mobile"
     XCODE_ATTRIBUTE_INFOPLIST_KEY_UILaunchScreen_Generation YES
     XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1"
     MACOSX_BUNDLE_GUI_IDENTIFIER "com.lsi.netconfd"
-    MACOSX_BUNDLE_BUNDLE_VERSION 2
-    MACOSX_BUNDLE_SHORT_VERSION_STRING "0.1")
+    MACOSX_BUNDLE_BUNDLE_VERSION 3
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "0.2")
   foreach(dir ietf ietf-derived netconfcentral yuma123)
     add_custom_command(TARGET NetconfdMobile POST_BUILD
       COMMAND ${CMAKE_COMMAND} -E copy_directory "${YUMA123}/modules/${dir}"

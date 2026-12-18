@@ -1,3 +1,20 @@
+netconfd-mobile (0.2) UNRELEASED; urgency=medium
+
+  * Changed the SSH username from instrument to netconf and configured
+    netconf as the yuma123 superuser.
+  * Added RSA public key and password authentication. Allow password-only
+    login or either method when a public key and password are configured.
+  * Display the active IPv4 interfaces, listening port and login methods.
+  * Added a configurable NETCONF idle timeout.
+  * Run the Android agent in a foreground service with a notification
+    Stop action and an optional partial wake lock for long sessions.
+  * Prevent automatic screen lock while the iPhone agent is active in
+    the foreground.
+  * Fixed Android agent startup and added tests for SSH authentication,
+    interface reporting and Android service lifecycle.
+
+ -- Vladimir Vassilev <vladimir@lightside-instruments.com>  Fri, 18 Dec 2026 15:04:15 +0100
+
 netconfd-mobile (0.1) UNRELEASED; urgency=medium
 
   * Renamed the project from netconfd-android to netconfd-mobile.

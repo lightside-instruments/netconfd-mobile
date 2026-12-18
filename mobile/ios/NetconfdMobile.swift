@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import Darwin
 import Combine
 
 @main
@@ -11,7 +13,11 @@ struct NetconfdMobile: App {
 struct AgentView: View {
     @Environment(\.scenePhase) private var phase
     @State private var state = ym_status()
+    @State private var password = ""
+    @State private var interfaces = ""
+    @State private var loginMethods = ""
     @State private var error: String?
+    @AppStorage("idle") private var idle = "3600"
     @AppStorage("port") private var port = "830"
     @AppStorage("publicKey") private var publicKey = ""
     private let clock = Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()
@@ -20,9 +26,11 @@ struct AgentView: View {
         switch state {
         case 0: return "Stopped"
         case 1: return "Starting…"
-        case 2: return "Listening on all IPv4 interfaces\ninstrument · TCP \(ym_port())\nHost key\n\(String(cString: ym_fingerprint()))"
+        case 2: return "Listening on all IPv4 interfaces\nnetconf · TCP \(ym_port())\n\(loginMethods)\n\n\(interfaces)\n\nHost key\n\(String(cString: ym_fingerprint()))"
         case 3: return "Stopping…"
-        case -4: return "Enter one ssh-ed25519 public key"
+        case -8: return "Enter a password or a public key"
+        case -4: return "Enter one ssh-ed25519 or ssh-rsa public key"
+        case -7: return "Use an RSA key of at least 2048 bits"
         case -5: return "Cannot load host key"
         case -6: return "Cannot bind port"
         default: return "Agent error \(state)"
@@ -32,13 +40,19 @@ struct AgentView: View {
     var body: some View {
         NavigationView {
             Form {
-                Section("Authorized client public key") {
-                    TextField("ssh-ed25519 AAAA…", text: $publicKey)
+                Section("SSH password for netconf") {
+                    SecureField("Password for this run only", text: $password)
+                }.disabled(state > 0)
+                Section("Authorized public key (optional with password)") {
+                    TextField("ssh-ed25519 or ssh-rsa", text: $publicKey)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                 }.disabled(state > 0)
                 Section("SSH port (830 falls back to 10830)") {
                     TextField("830", text: $port).keyboardType(.numberPad)
+                }.disabled(state > 0)
+                Section("Idle timeout in seconds (0 disables it)") {
+                    TextField("3600", text: $idle).keyboardType(.numberPad)
                 }.disabled(state > 0)
                 Section("yuma123 2.15 · Lightside Instruments") {
                     Text(error ?? label).textSelection(.enabled)
@@ -55,15 +69,49 @@ struct AgentView: View {
             }.navigationTitle("netconfd-mobile")
         }
         .onReceive(clock) { _ in state = ym_status() }
+        .task(id: state) {
+            guard state == 2 else {
+                interfaces = ""
+                return
+            }
+            while !Task.isCancelled {
+                let snapshot = await Task.detached(priority: .utility) {
+                    guard let text = ym_ipv4_interfaces() else { return "IPv4 addresses unavailable" }
+                    defer { free(text) }
+                    let addresses = String(cString: text)
+                    return addresses.isEmpty ? "No active IPv4 addresses" : addresses
+                }.value
+                if Task.isCancelled { return }
+                interfaces = snapshot
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
+        .onChange(of: state) { current in
+            UIApplication.shared.isIdleTimerDisabled = current == 2 && phase == .active
+        }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .onChange(of: phase) { newPhase in
-            if newPhase == .background { ym_stop() }
+            UIApplication.shared.isIdleTimerDisabled = state == 2 && newPhase == .active
+            if newPhase == .background {
+                password = ""
+                ym_stop()
+            }
         }
     }
 
     private func start() {
         error = nil
+        let key = publicKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty || !password.isEmpty else {
+            error = "Enter an SSH password or paste your public key."
+            return
+        }
         guard let number = UInt16(port), number > 0 else {
             error = "Enter a port from 1 to 65535"
+            return
+        }
+        guard let seconds = Int32(idle), seconds == 0 || (10...360000).contains(seconds) else {
+            error = "Enter 0 or 10–360000 seconds for the idle timeout."
             return
         }
         guard let modules = Bundle.main.resourceURL?.appendingPathComponent("modules") else {
@@ -78,7 +126,11 @@ struct AgentView: View {
             var attributes = URLResourceValues()
             attributes.isExcludedFromBackup = true
             try directory.setResourceValues(attributes)
-            if ym_start_ssh(modules.path, directory.path, publicKey, Int32(number)) == -2 {
+            loginMethods = password.isEmpty ? "Public key" : (key.isEmpty ? "Password" : "Password or public key")
+            let result = ym_start_configured(modules.path, directory.path, key, Int32(number),
+                                       password, Int32(password.utf8.count), seconds)
+            password = ""
+            if result == -2 {
                 error = "The agent socket path is too long."
             }
         } catch {

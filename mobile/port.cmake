@@ -16,6 +16,14 @@ function(port file)
   elseif(name STREQUAL "ncxmod")
     string(PREPEND code "extern const char *ym_home(void);\n")
     string(REPLACE "getenv(USER_HOME)" "ym_home()" code "${code}")
+    # Tilde expansion normally prefers the OS account over HOME. Mobile
+    # app accounts can point at a directory the app cannot write.
+    string(REPLACE "pw = getpwuid(self);" "return (const xmlChar *)ym_home();" code "${code}")
+    string(REPLACE "uid_t self = geteuid();" "" code "${code}")
+    string(REPLACE "if (!pw)\n            return (const xmlChar *)ncxmod_home;" "" code "${code}")
+  elseif(name STREQUAL "agt")
+    # An early startup failure can occur before the CLI value tree exists.
+    string(REPLACE "agt_nmda_cleanup();" "if (agt_cli_get_valset()) agt_nmda_cleanup();" code "${code}")
   elseif(name STREQUAL "agt_ncxserver")
     string(PREPEND code "#include <stddef.h>\nextern int ym_stopping(void);\nextern void ym_ready(void);\n")
     # The original loop clears scb before checking deferred bytes. Re-fetch
@@ -35,6 +43,14 @@ function(port file)
     string(REPLACE "S_IRGRP | S_IWGRP |" "" code "${code}")
     string(REPLACE "S_IROTH | S_IWOTH" "0" code "${code}")
   endif()
+  if(ANDROID AND (name STREQUAL "agt" OR name STREQUAL "agt_ncxserver"))
+    # Include the failing stage without logging RPC payloads or credentials.
+    string(PREPEND code "#include <android/log.h>\n#include <errno.h>\n")
+    foreach(result res ERR_NCX_OPERATION_FAILED)
+      string(REPLACE "return ${result};"
+        "do { if (${result} != NO_ERR) __android_log_print(ANDROID_LOG_ERROR, \"NetconfdMobile\", \"%s:%d failed (%d), errno %d\", __func__, __LINE__, ${result}, errno); return ${result}; } while (0);" code "${code}")
+    endforeach()
+  endif()
   if(name STREQUAL "agt_ncxserver" AND
      (NOT code MATCHES "ncxsock; ym_ready" OR code MATCHES "unlink[(]NCXSERVER_SOCKNAME" OR code MATCHES "S_IWOTH"))
     message(FATAL_ERROR "Incompatible yuma123 server loop. Review mobile socket adaptations.")
@@ -43,6 +59,7 @@ function(port file)
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/${name}.c" "${code}")
   set(sources ${sources} "${CMAKE_CURRENT_BINARY_DIR}/${name}.c" PARENT_SCOPE)
 endfunction()
+port(agt/agt)
 port(agt/agt_ncxserver)
 if(ANDROID OR APPLE)
   port(ncx/val)

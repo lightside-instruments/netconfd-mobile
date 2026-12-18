@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <climits>
+#include <cstdlib>
 #include "yuma123_mobile.h"
 
 static JavaVM *vm;
@@ -38,25 +39,42 @@ extern "C" unsigned char *SHA1(const void *bytes, size_t n, unsigned char *out) 
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_lsi_netconfd_MainActivity_startAgent(JNIEnv *env, jobject, jstring modules, jstring dir, jstring key, jint port) {
+Java_com_lsi_netconfd_NativeAgent_startAgent(JNIEnv *env, jobject, jstring modules, jstring dir, jstring key, jint port, jbyteArray password, jint idleTimeout) {
     const char *m = env->GetStringUTFChars(modules, nullptr);
     if (!m) return -1;
     const char *d = env->GetStringUTFChars(dir, nullptr);
     const char *k = d ? env->GetStringUTFChars(key, nullptr) : nullptr;
-    int result = k ? ym_start_ssh(m, d, k, port) : -1;
+    jsize size = k ? env->GetArrayLength(password) : 0;
+    jbyte *bytes = size ? env->GetByteArrayElements(password, nullptr) : nullptr;
+    int result = k && (!size || bytes)
+        ? ym_start_configured(m, d, k, port, reinterpret_cast<const char *>(bytes), size, idleTimeout) : -1;
+    if (bytes) {
+        volatile jbyte *wipe = bytes;
+        for (jsize i = 0; i < size; ++i) wipe[i] = 0;
+        env->ReleaseByteArrayElements(password, bytes, 0);
+    }
     if (k) env->ReleaseStringUTFChars(key, k);
     if (d) env->ReleaseStringUTFChars(dir, d);
     env->ReleaseStringUTFChars(modules, m);
     return result;
 }
 extern "C" JNIEXPORT void JNICALL
-Java_com_lsi_netconfd_MainActivity_stopAgent(JNIEnv *, jobject) { ym_stop(); }
+Java_com_lsi_netconfd_NativeAgent_stopAgent(JNIEnv *, jobject) { ym_stop(); }
 extern "C" JNIEXPORT jint JNICALL
-Java_com_lsi_netconfd_MainActivity_agentStatus(JNIEnv *, jobject) { return ym_status(); }
+Java_com_lsi_netconfd_NativeAgent_agentStatus(JNIEnv *, jobject) { return ym_status(); }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_lsi_netconfd_MainActivity_agentPort(JNIEnv *, jobject) { return ym_port(); }
+Java_com_lsi_netconfd_NativeAgent_agentPort(JNIEnv *, jobject) { return ym_port(); }
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_lsi_netconfd_MainActivity_hostFingerprint(JNIEnv *env, jobject) {
+Java_com_lsi_netconfd_NativeAgent_hostFingerprint(JNIEnv *env, jobject) {
     return env->NewStringUTF(ym_fingerprint());
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_lsi_netconfd_NativeAgent_ipv4Interfaces(JNIEnv *env, jobject) {
+    char *addresses = ym_ipv4_interfaces();
+    if (!addresses) return nullptr;
+    jstring text = env->NewStringUTF(addresses);
+    free(addresses);
+    return text;
 }

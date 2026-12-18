@@ -1,6 +1,7 @@
 """Run with the Linux smoke binary and bundled modules. Requires Paramiko."""
 import pathlib
 import socket
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -9,17 +10,22 @@ import xml.etree.ElementTree as ET
 import paramiko
 
 
-def new_key(name):
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", name], check=True)
-    return paramiko.Ed25519Key.from_private_key_file(name)
+def new_key(name, kind):
+    subprocess.run(["ssh-keygen", "-q", "-t", kind, "-N", "", "-f", name], check=True)
+    cls = paramiko.RSAKey if kind == "rsa" else paramiko.Ed25519Key
+    return cls.from_private_key_file(name)
 
 
-def connect(port, fingerprint, key):
-    tr = paramiko.Transport(socket.create_connection(("127.0.0.1", port), timeout=5))
+def connect(port, fingerprint, key, disabled=(), user="netconf"):
+    tr = paramiko.Transport(socket.create_connection(("127.0.0.1", port), timeout=5),
+                            disabled_algorithms={"pubkeys": list(disabled)})
     try:
         tr.start_client(timeout=5)
         assert tr.get_remote_server_key().fingerprint == fingerprint
-        tr.auth_publickey("instrument", key)
+        if isinstance(key, str):
+            tr.auth_password(user, key, fallback=False)
+        else:
+            tr.auth_publickey(user, key)
         return tr
     except Exception:
         tr.close()
@@ -34,8 +40,11 @@ def line(prefix):
 
 
 with tempfile.TemporaryDirectory() as directory, socket.socket() as occupied:
-    key = new_key(directory + "/client")
-    other = new_key(directory + "/other")
+    kind = sys.argv[4] if len(sys.argv) > 4 else "ed25519"
+    keytype = "rsa" if kind == "rsa" else "ed25519"
+    key = new_key(directory + "/client", keytype)
+    other = new_key(directory + "/other", keytype)
+    use_password = kind in ("password", "both")
     try:
         occupied.bind(("0.0.0.0", 830))
         occupied.listen()
@@ -44,16 +53,24 @@ with tempfile.TemporaryDirectory() as directory, socket.socket() as occupied:
         can_bind = False
     requested = sys.argv[3] if len(sys.argv) > 3 else "830"
     public = pathlib.Path(directory, "client.pub").read_text().strip()
-    proc = subprocess.Popen([sys.argv[1], sys.argv[2], directory, public, requested],
+    args = [sys.argv[1], sys.argv[2], directory, "" if kind == "password" else public, requested]
+    if use_password:
+        args.append("--password-stdin")
+    proc = subprocess.Popen(args,
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     previous = None
     try:
         for cycle in range(2):
+            if use_password:
+                old_password = password if cycle else ""
+                password = "ø🔐 " + secrets.token_hex(16)
+                proc.stdin.write(password + "\n")
+                proc.stdin.flush()
             assert line("status ") == "status 2"
             _, port, fingerprint = line("port ").split()
             expected = "830" if cycle and can_bind else "10830"
             assert port == (expected if requested == "830" else requested)
-            print("Testing TCP", port)
+            print("Testing", kind, "on TCP", port)
             assert previous in (None, fingerprint)
             previous = fingerprint
             try:
@@ -62,15 +79,35 @@ with tempfile.TemporaryDirectory() as directory, socket.socket() as occupied:
                 pass
             else:
                 raise AssertionError("unauthorized key accepted")
-            with connect(int(port), fingerprint, key) as transport:
+            rejected = [("netconf", ""), ("netconf", "wrong")]
+            if kind != "password":
+                rejected.append(("instrument", key))
+            if use_password:
+                rejected.append(("instrument", password))
+                if cycle:
+                    rejected.append(("netconf", old_password))
+            for user, attempt in rejected:
+                try:
+                    connect(int(port), fingerprint, attempt, user=user)
+                except paramiko.AuthenticationException:
+                    pass
+                else:
+                    raise AssertionError("invalid credentials accepted")
+            login = password if kind == "password" else key
+            with connect(int(port), fingerprint, login) as transport:
                 channel = transport.open_session(timeout=5)
                 try:
                     channel.invoke_shell()
-                except paramiko.SSHException:
+                except (paramiko.SSHException, EOFError):  # Server may close immediately after denial.
                     pass
                 else:
                     raise AssertionError("shell allowed")
-            with connect(int(port), fingerprint, key) as transport:
+            disabled = ("rsa-sha2-512",) if kind == "rsa" and cycle else ()
+            with connect(int(port), fingerprint, password if use_password else key, disabled) as transport:
+                if kind == "rsa":
+                    expected_sig = "rsa-sha2-256" if cycle else "rsa-sha2-512"
+                    assert transport._agreed_pubkey_algorithm == expected_sig
+                    assert "ssh-rsa" not in transport.server_extensions["server-sig-algs"].decode().split(",")
                 channel = transport.open_session(timeout=5)
                 channel.settimeout(5)
                 channel.invoke_subsystem("netconf")
@@ -93,11 +130,15 @@ with tempfile.TemporaryDirectory() as directory, socket.socket() as occupied:
                     channel.sendall(f'<rpc xmlns="{base}" message-id="{mid}"><{op}/></rpc>'.encode() + marker)
                     reply = read()
                     assert reply.find(f"{{{base}}}{result}") is not None, ET.tostring(reply)
+                    if op == "get":
+                        monitoring = "{urn:ietf:params:xml:ns:yang:ietf-netconf-monitoring}"
+                        users = reply.findall(f".//{monitoring}session/{monitoring}username")
+                        assert any(user.text == "netconf" for user in users), [u.text for u in users]
             occupied.close()
             proc.stdin.write("\n")
             proc.stdin.flush()
         assert proc.wait(timeout=5) == 0
-        print("SSH authentication, port fallback, host identity, NETCONF and restart passed")
+        print("SSH authentication, port selection, host identity, NETCONF and restart passed")
     finally:
         if proc.poll() is None:
             proc.kill()

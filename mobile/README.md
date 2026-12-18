@@ -1,20 +1,36 @@
-# netconfd-mobile-0.1
+# netconfd-mobile-0.2
 
 The app embeds yuma123 2.15, the open-source NETCONF implementation maintained by Lightside Instruments. Android uses Kotlin and JNI. iPhone uses SwiftUI and the same C agent. Both use Go's golang.org/x/crypto/ssh for the SSH server.
 
 ## Connect
 
-1. On the client, generate a dedicated Ed25519 key if needed with `ssh-keygen -t ed25519 -f ~/.ssh/netconfd-mobile`.
-2. Paste the **public** line from `~/.ssh/netconfd-mobile.pub` into the app. The app accepts one plain ssh-ed25519 key without authorized_keys options.
-3. Tap **Start agent**. The service listens on all IPv4 interfaces while the app is open. Use a trusted network. The authorized client has access to the agent's NETCONF operations. No shell, port forwarding or password login is offered.
-4. Check the displayed port. The default is 830. If binding 830 fails the app tries 10830. For any other selected port, a bind failure stops startup.
+The embedded agent starts with `--superuser=netconf`. SSH accepts only `netconf` and passes this username to yuma123. Anyone authenticated with either configured method bypasses NETCONF access control. This role is local to the NETCONF agent and grants no Android or iOS system privileges.
+
+1. Choose a strong, unique SSH password or paste an authorized public key. If you supply both, either one can authenticate as `netconf`. Clear any saved key for password-only access. Leave the password empty for key-only access. The agent refuses to start without credentials.
+2. For key login, paste one complete public line from `~/.ssh/id_ed25519.pub` or `~/.ssh/id_rsa.pub`. RSA keys require at least 2048 bits and SHA-2 signatures. The host key remains Ed25519.
+3. Tap **Start agent**. The service listens on all IPv4 interfaces while running. Use a trusted network. The authorized client has access to the agent's NETCONF operations. Shell and port forwarding requests are rejected.
+4. Check the displayed interface names, IPv4 addresses and port. The list refreshes every three seconds while the agent is running. Use the phone’s Wi-Fi address for LAN access. Loopback works only on the phone. Network routing and firewall rules affect which addresses a client can reach. The default is 830. If binding 830 fails the app tries 10830. For any other selected port, a bind failure stops startup.
 5. Replace the example IP and port below with the phone's Wi-Fi address and displayed port. Compare the SHA256 fingerprint shown by SSH with the one shown on the phone before trusting the host.
 
 ```sh
-ssh -T -i ~/.ssh/netconfd-mobile -o IdentitiesOnly=yes -p 830 -s instrument@192.168.1.100 netconf
+# Password login. Enter the password at the SSH prompt.
+ssh -T -o PreferredAuthentications=password -p 830 -s netconf@192.168.1.100 netconf
+
+# Key login. Substitute your own key path.
+ssh -T -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -p 830 -s netconf@192.168.1.100 netconf
 ```
 
-The server sends a NETCONF hello. Use a NETCONF client for RPCs. Stop closes the listener and sessions. Moving the app to the background requests shutdown. The host key persists in private app storage. Removing the app or clearing its data can change the fingerprint.
+SSH encrypts password authentication. The app retains a salted Argon2id verifier in memory while running. Enter a new password each time you start the agent to enable password login. The public key is saved separately.
+
+The server sends a NETCONF hello. Use a NETCONF client for RPCs. Stop closes the listener and sessions. The host key persists in private app storage. Removing the app or clearing its data can change the fingerprint.
+
+## Screen lock and long sessions
+
+Android starts a foreground service when you tap **Start agent**. **Keep running when locked or in the background** is on by default. The server keeps its sessions when you leave the activity. Reopen the app to see its status. Stop it from the app or the notification. On Android 13 and later, use **Allow notification with Stop action** to enable the notification if needed. Disable background operation before starting if the server should stop when the app is hidden.
+
+**Keep CPU awake** is optional and off by default. It holds a partial wake lock until the service stops and increases battery use. Deep sleep, network changes or system termination can still interrupt sessions. The agent never automatically restarts after process death or reboot. On iPhone, the app prevents automatic screen lock while the agent is running in the foreground. Manually locking the phone or backgrounding the app stops the iPhone agent.
+
+The NETCONF idle timeout defaults to 3600 seconds. Set it to 0 to disable idle expiry or enter 10–360000 seconds. This setting applies to the agent and does not change client timeouts.
 
 ## Architecture
 
@@ -79,6 +95,9 @@ Run the SSH test on an isolated development host. It temporarily binds TCP 830 a
 
 ```sh
 timeout 25 python3 mobile/test_ssh.py build/host/smoke "$PWD/app/build/generated/yangAssets/modules"
+timeout 30 python3 mobile/test_ssh.py build/host/smoke "$PWD/app/build/generated/yangAssets/modules" 11830 rsa
+timeout 30 python3 mobile/test_ssh.py build/host/smoke "$PWD/app/build/generated/yangAssets/modules" 11830 password
+timeout 30 python3 mobile/test_ssh.py build/host/smoke "$PWD/app/build/generated/yangAssets/modules" 11830 both
 ```
 
-The test forces fallback, checks host identity and key authentication, rejects a shell request, exchanges NETCONF messages and restarts. It checks 830 on the second cycle when that port is available.
+The first test forces fallback, checks host identity and key authentication, rejects a shell request, exchanges NETCONF messages and restarts. It checks 830 on the second cycle when that port is available. The second test uses TCP 11830 and verifies RSA authentication with both SHA-2 signature algorithms.

@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
@@ -18,17 +20,18 @@ import (
 	"time"
 	"unsafe"
 
+	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/ssh"
 )
 
 type server struct {
 	net.Listener
-	config        ssh.ServerConfig
-	socket, magic string
-	wg            sync.WaitGroup
-	mu            sync.Mutex
-	clients       map[net.Conn]bool
-	stopping      bool
+	config                  ssh.ServerConfig
+	socket, magic, username string
+	wg                      sync.WaitGroup
+	mu                      sync.Mutex
+	clients                 map[net.Conn]bool
+	stopping                bool
 }
 
 // Only the single yuma123 worker calls the exported functions.
@@ -67,29 +70,84 @@ func hostKey(dir string) (ssh.Signer, error) {
 	return ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(seed))
 }
 
-//export ymSSHBind
-func ymSSHBind(directory, authorized, magic *C.char, port C.int, fingerprint *C.char) C.int {
-	line := strings.TrimSpace(C.GoString(authorized))
+func (s *server) allowKey(line string) C.int {
 	if strings.ContainsAny(line, "\r\n") {
 		return -4
 	}
 	key, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(line))
-	if err != nil || len(options) != 0 || len(rest) != 0 || key.Type() != ssh.KeyAlgoED25519 {
+	if err != nil || len(options) != 0 || len(rest) != 0 {
 		return -4
+	}
+	switch key.Type() {
+	case ssh.KeyAlgoED25519:
+	case ssh.KeyAlgoRSA:
+		public, ok := key.(ssh.CryptoPublicKey)
+		if !ok {
+			return -4
+		}
+		rsaKey, ok := public.CryptoPublicKey().(*rsa.PublicKey)
+		if !ok || rsaKey.N.BitLen() < 2048 {
+			return -7
+		}
+	default:
+		return -4
+	}
+	// OpenSSH RSA public keys use the ssh-rsa label even with SHA-2 signatures.
+	s.config.PublicKeyAuthAlgorithms = []string{ssh.KeyAlgoED25519, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256}
+	s.config.PublicKeyCallback = func(m ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
+		if m.User() == s.username && bytes.Equal(k.Marshal(), key.Marshal()) {
+			return nil, nil
+		}
+		return nil, errors.New("unauthorized")
+	}
+	return 0
+}
+
+// Store only a per-run verifier. Serialize checks to bound memory use and
+// throttle failed password attempts across connections.
+func (s *server) allowPassword(password []byte) {
+	salt := make([]byte, 16)
+	rand.Read(salt)
+	derive := func(value []byte) []byte { return argon2.IDKey(value, salt, 2, 19*1024, 1, 32) }
+	expected := derive(password)
+	var check sync.Mutex
+	s.config.PasswordCallback = func(m ssh.ConnMetadata, attempt []byte) (*ssh.Permissions, error) {
+		check.Lock()
+		defer check.Unlock()
+		actual := derive(attempt)
+		match := subtle.ConstantTimeCompare(actual, expected)
+		clear(actual)
+		if match == 1 && m.User() == s.username {
+			return nil, nil
+		}
+		time.Sleep(300 * time.Millisecond)
+		return nil, errors.New("unauthorized")
+	}
+}
+
+//export ymSSHBind
+func ymSSHBind(directory, authorized, username, magic *C.char, port C.int, fingerprint *C.char, password *C.char, length C.int) C.int {
+	line := strings.TrimSpace(C.GoString(authorized))
+	if line == "" && length == 0 {
+		return -8
+	}
+	s := &server{username: C.GoString(username), clients: make(map[net.Conn]bool)}
+	if line != "" {
+		if code := s.allowKey(line); code != 0 {
+			return code
+		}
+	}
+	if length > 0 {
+		s.allowPassword(unsafe.Slice((*byte)(unsafe.Pointer(password)), int(length)))
 	}
 	dir := C.GoString(directory)
 	signer, err := hostKey(dir)
 	if err != nil {
 		return -5
 	}
-	s := &server{socket: filepath.Join(dir, "s"), magic: C.GoString(magic), clients: make(map[net.Conn]bool)}
+	s.socket = filepath.Join(dir, "s")
+	s.magic = C.GoString(magic)
 	s.config.MaxAuthTries = 3
-	s.config.PublicKeyCallback = func(m ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
-		if m.User() == "instrument" && bytes.Equal(k.Marshal(), key.Marshal()) {
-			return nil, nil
-		}
-		return nil, errors.New("unauthorized")
-	}
 	s.config.AddHostKey(signer)
 	s.Listener, err = net.Listen("tcp4", ":"+strconv.Itoa(int(port)))
 	if err != nil && port == 830 {
@@ -189,7 +247,7 @@ func (s *server) session(c net.Conn) {
 			return
 		}
 		defer agent.Close()
-		_, err = fmt.Fprintf(agent, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ncx-connect xmlns=\"http://netconfcentral.org/ns/yuma-ncx\" version=\"1\" user=\"instrument\" address=\"%s\" magic=\"%s\" transport=\"ssh\" port=\"%d\" />\n]]>]]>", c.RemoteAddr().(*net.TCPAddr).IP, s.magic, s.Addr().(*net.TCPAddr).Port)
+		_, err = fmt.Fprintf(agent, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<ncx-connect xmlns=\"http://netconfcentral.org/ns/yuma-ncx\" version=\"1\" user=\"%s\" address=\"%s\" magic=\"%s\" transport=\"ssh\" port=\"%d\" />\n]]>]]>", s.username, c.RemoteAddr().(*net.TCPAddr).IP, s.magic, s.Addr().(*net.TCPAddr).Port)
 		if err != nil || req.Reply(true, nil) != nil {
 			return
 		}

@@ -7,8 +7,16 @@ extern "C" {
 enum { YM_IDLE, YM_STARTING, YM_READY, YM_STOPPING };
 int ym_start(const char *modules, const char *directory);
 int ym_start_ssh(const char *modules, const char *directory, const char *key, int port);
+// UTF-8 password bytes are copied before returning. Zero length disables password login.
+int ym_start_auth(const char *modules, const char *directory, const char *key, int port,
+                  const char *password, int length);
+// Idle timeout in seconds. Zero disables automatic idle disconnects.
+int ym_start_configured(const char *modules, const char *directory, const char *key,
+                        int port, const char *password, int length, int idle_seconds);
 int ym_port(void);
 const char *ym_fingerprint(void);
+// Caller frees the returned text. NULL indicates an enumeration failure.
+char *ym_ipv4_interfaces(void);
 void ym_stop(void);
 int ym_status(void); // negative on error
 #ifdef __cplusplus

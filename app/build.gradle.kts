@@ -4,6 +4,7 @@ plugins {
 
 android {
     namespace = "com.lsi.netconfd"
+    ndkVersion = "28.2.13676358"
     compileSdk {
         version = release(36) {
             minorApiLevel = 1
@@ -53,3 +54,10 @@ dependencies {
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
 }
+val bundleYang by tasks.registering(Sync::class) {
+    from(rootProject.file("../yuma123/netconf/modules"))
+    include("ietf/**/*.yang", "ietf-derived/**/*.yang", "netconfcentral/**/*.yang", "yuma123/**/*.yang")
+    into(layout.buildDirectory.dir("generated/yangAssets/modules"))
+}
+android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/yangAssets").get().asFile)
+tasks.named("preBuild") { dependsOn(bundleYang) }

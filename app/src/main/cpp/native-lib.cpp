@@ -1,41 +1,53 @@
 #include <jni.h>
-#include <string>
-#include <cstdio>
-#include <assert.h>
-#include <ifaddrs.h>
-#include <arpa/inet.h>
+#include <climits>
+#include "yuma_mobile.h"
 
-extern "C" {
-    #include "server.h"
+static JavaVM *vm;
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *jvm, void *) {
+    vm = jvm;
+    return JNI_VERSION_1_6;
 }
-extern "C" JNIEXPORT jstring JNICALL
-Java_com_lsi_netconfd_MainActivity_stringFromJNI(
-        JNIEnv* env,
-        jobject /* this */) {
-    char buffer[4096];
-    char address_str[1024];
 
-    int fd;
-    int res;
-    fd= server();
-    sprintf(buffer, "Listening on socket fd=%d ...\n", fd);
-
-    struct ifaddrs *ifap, *ifa;
-    struct sockaddr_in *sa;
-    const char *addr;
-
-    getifaddrs (&ifap);
-    for (ifa = ifap; ifa; ifa = ifa->ifa_next) {
-        if (ifa->ifa_addr && ifa->ifa_addr->sa_family==AF_INET) {
-            sa = (struct sockaddr_in *) ifa->ifa_addr;
-            addr = inet_ntop(sa->sin_family, (void*)&sa->sin_addr, address_str, 1024);
-            sprintf(buffer+strlen(buffer), "Interface: %s\tAddress: %s\n", ifa->ifa_name, addr);
-        }
+// Yuma's ietf-yang-library module-set-id uses SHA-1.
+extern "C" unsigned char *SHA1(const void *bytes, size_t n, unsigned char *out) {
+    if (n > INT_MAX) return nullptr;
+    JNIEnv *env = nullptr;
+    bool attach = vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_EDETACHED;
+    if (attach && vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return nullptr;
+    if (!env || env->PushLocalFrame(8) != JNI_OK) {
+        if (attach) vm->DetachCurrentThread();
+        return nullptr;
     }
-
-    freeifaddrs(ifap);
-
-    //assert(res==0);
-    std::string hello = buffer;
-    return env->NewStringUTF(hello.c_str());
+    auto cls = env->FindClass("java/security/MessageDigest");
+    auto factory = env->GetStaticMethodID(cls, "getInstance", "(Ljava/lang/String;)Ljava/security/MessageDigest;");
+    auto digest = env->GetMethodID(cls, "digest", "([B)[B");
+    auto md = env->CallStaticObjectMethod(cls, factory, env->NewStringUTF("SHA-1"));
+    auto data = env->NewByteArray(n);
+    if (md && data) {
+        env->SetByteArrayRegion(data, 0, n, static_cast<const jbyte *>(bytes));
+        auto hash = static_cast<jbyteArray>(env->CallObjectMethod(md, digest, data));
+        if (hash) env->GetByteArrayRegion(hash, 0, 20, reinterpret_cast<jbyte *>(out));
+    }
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        out = nullptr;
+    }
+    env->PopLocalFrame(nullptr);
+    if (attach) vm->DetachCurrentThread();
+    return out;
 }
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_lsi_netconfd_MainActivity_startAgent(JNIEnv *env, jobject, jstring modules, jstring dir) {
+    const char *m = env->GetStringUTFChars(modules, nullptr);
+    if (!m) return -1;
+    const char *d = env->GetStringUTFChars(dir, nullptr);
+    int result = d ? ym_start(m, d) : -1;
+    if (d) env->ReleaseStringUTFChars(dir, d);
+    env->ReleaseStringUTFChars(modules, m);
+    return result;
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_lsi_netconfd_MainActivity_stopAgent(JNIEnv *, jobject) { ym_stop(); }
+extern "C" JNIEXPORT jint JNICALL
+Java_com_lsi_netconfd_MainActivity_agentStatus(JNIEnv *, jobject) { return ym_status(); }

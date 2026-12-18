@@ -1,6 +1,6 @@
-# Adapt only generated copies. Leave the desktop Yuma tree intact.
+# Adapt only generated copies. Leave the desktop yuma123 tree intact.
 function(port file)
-  list(REMOVE_ITEM sources "${YUMA}/../netconf/src/${file}.c")
+  list(REMOVE_ITEM sources "${YUMA123}/../netconf/src/${file}.c")
   get_filename_component(name "${file}" NAME)
   file(READ "${src}/${file}.c" code)
   if(name STREQUAL "val")
@@ -10,6 +10,9 @@ function(port file)
   elseif(name STREQUAL "agt_yang_library")
     string(REPLACE "SHA1(modules_state_str, strlen(modules_state_str), hash);"
       "if (!SHA1(modules_state_str, strlen(modules_state_str), hash)) { free(modules_state_str); return ERR_NCX_OPERATION_FAILED; }" code "${code}")
+  elseif(name STREQUAL "ses")
+    # libxml2 2.15 rejects a newline before an injected XML declaration.
+    string(REPLACE "if (needfirstnl || needprolog)" "if (needfirstnl || (needprolog && LIBXML_VERSION < 21500))" code "${code}")
   elseif(name STREQUAL "ncxmod")
     string(PREPEND code "extern const char *ym_home(void);\n")
     string(REPLACE "getenv(USER_HOME)" "ym_home()" code "${code}")
@@ -34,7 +37,7 @@ function(port file)
   endif()
   if(name STREQUAL "agt_ncxserver" AND
      (NOT code MATCHES "ncxsock; ym_ready" OR code MATCHES "unlink[(]NCXSERVER_SOCKNAME" OR code MATCHES "S_IWOTH"))
-    message(FATAL_ERROR "Incompatible Yuma server loop. Review mobile socket adaptations.")
+    message(FATAL_ERROR "Incompatible yuma123 server loop. Review mobile socket adaptations.")
   endif()
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${src}/${file}.c")
   file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/${name}.c" "${code}")
@@ -46,3 +49,4 @@ if(ANDROID OR APPLE)
   port(agt/agt_yang_library)
 endif()
 port(ncx/ncxmod)
+port(ncx/ses)

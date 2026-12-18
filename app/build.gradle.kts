@@ -15,8 +15,8 @@ android {
         applicationId = "com.lsi.netconfd"
         minSdk = 24
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -55,7 +55,7 @@ dependencies {
     androidTestImplementation(libs.androidx.espresso.core)
 }
 val bundleYang by tasks.registering(Sync::class) {
-    from(rootProject.file("../yuma123/netconf/modules"))
+    from(rootProject.file("../yuma123-2.15/netconf/modules"))
     include("ietf/**/*.yang", "ietf-derived/**/*.yang", "netconfcentral/**/*.yang", "yuma123/**/*.yang")
     into(layout.buildDirectory.dir("generated/yangAssets/modules"))
 }

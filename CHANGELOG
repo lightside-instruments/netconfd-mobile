@@ -1,0 +1,13 @@
+netconfd-mobile (0.1) UNRELEASED; urgency=medium
+
+  * Renamed the project from netconfd-android to netconfd-mobile.
+  * Embedded the yuma123 2.15 NETCONF agent and bundled its YANG modules.
+  * Added Android and iPhone controls to start and stop the agent.
+  * Added a NETCONF over SSH server with Ed25519 public key authentication
+    and a persistent host key.
+  * Made the SSH port configurable. If the default TCP port 830 is
+    unavailable, the server tries port 10830.
+  * Added integration tests for SSH authentication, NETCONF sessions,
+    port fallback and agent restart.
+
+ -- Vladimir Vassilev <vladimir@lightside-instruments.com>  Fri, 18 Dec 2026 13:30:55 +0100

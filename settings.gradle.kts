@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "netconfd"
+rootProject.name = "netconfd-mobile"
 include(":app")

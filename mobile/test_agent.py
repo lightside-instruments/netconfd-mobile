@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 base = "urn:ietf:params:xml:ns:netconf:base:1.0"
 end = b"]]>]]>"
-source = pathlib.Path(__file__).resolve().parents[2] / "yuma123/netconf"
+source = pathlib.Path(__file__).resolve().parents[2] / "yuma123-2.15/netconf"
 magic = re.search(r'NCX_SERVER_MAGIC[^"]+"([^"]+)"', (source / "src/agt/agt.h").read_text())[1]
 
 

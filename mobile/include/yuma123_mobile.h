@@ -19,8 +19,20 @@ const char *ym_fingerprint(void);
 char *ym_ipv4_interfaces(void);
 
 enum { YM_REAR = 1, YM_FRONT = 2 };
+// Capture parameters passed synchronously to the platform provider.
+typedef struct {
+    int focus; // -1 for automatic, otherwise 0 (far) to 1000 (near)
+    int focus_mm; // -1 when unset, 0 for infinity
+    int iso, shutter_us; // both zero for automatic exposure
+    int zoom_percent;
+    int width, height;
+} ym_camera_settings;
 // Report detected hardware independently of permission to capture.
 void ym_camera_inventory(int lenses);
+enum { YM_UNCALIBRATED, YM_APPROXIMATE, YM_CALIBRATED };
+void ym_camera_focus_range(int lens, int calibration, int minimum_mm);
+// Space-separated WIDTHxHEIGHT values from the platform camera inventory.
+void ym_camera_resolutions(int lens, const char *sizes);
 // Grant access to selected cameras for this run. Zero revokes it.
 void ym_camera_enable(int lenses);
 int ym_camera_allowed(int lens);

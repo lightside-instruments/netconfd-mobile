@@ -4,7 +4,8 @@
 #include <stdlib.h>
 #include <unistd.h>
 // Deterministic binary fixture only for the host regression executable.
-int ym_capture_jpeg(int lens, unsigned char **bytes) {
+int ym_capture_jpeg(int lens, const ym_camera_settings *settings,
+                    int *observed_focus, unsigned char **bytes) {
     static unsigned char serial;
     const int size = 256 * 1024;
     unsigned char *data = calloc(size, 1);
@@ -13,6 +14,14 @@ int ym_capture_jpeg(int lens, unsigned char **bytes) {
     data[1] = 0xd8;
     data[3] = lens;
     data[4] = ++serial;
+    snprintf((char *)data + 5, 64, "%d,%d,%d,%d,%dx%d", settings->focus, settings->iso,
+             settings->shutter_us, settings->zoom_percent, settings->width, settings->height);
+    *observed_focus = settings->focus >= 0 ? settings->focus : serial * 100;
+    if (lens == YM_REAR) {
+        int mm = settings->focus_mm;
+        if (mm >= 0) observed_focus[0] = mm ? 100000 / mm : 0;
+        observed_focus[1] = observed_focus[0] ? 100000 / observed_focus[0] : 0;
+    }
     const char *revoke = getenv("YM_TEST_REVOKE_AT");
     if (revoke && serial == atoi(revoke)) ym_camera_enable(0);
     data[size-2] = 0xff;
@@ -22,6 +31,9 @@ int ym_capture_jpeg(int lens, unsigned char **bytes) {
 }
 
 int main(int argc, char **argv) {
+    ym_camera_resolutions(YM_REAR, "640x480 1280x720 1920x1080");
+    ym_camera_resolutions(YM_FRONT, "640x480 1280x720");
+    ym_camera_focus_range(YM_REAR, YM_APPROXIMATE, 100);
     ym_camera_inventory(YM_REAR | YM_FRONT);
     char modules[4096];
     if (argc < 3 || snprintf(modules, sizeof modules, "%s:%s", argv[1], YM_YANG_DIR) >= sizeof modules) return 1;

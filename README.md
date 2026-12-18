@@ -1,6 +1,8 @@
-# netconfd-mobile-0.3
+# netconfd-mobile-0.4
 
 The app embeds yuma123 2.15, the open-source NETCONF implementation maintained by Lightside Instruments. Android uses Kotlin and JNI. iPhone uses SwiftUI and the same C agent. Both use Go's golang.org/x/crypto/ssh for the SSH server.
+
+See the [release notes](RELEASE.md) for changes in 0.4 and upgrade instructions.
 
 ## Connect
 
@@ -34,9 +36,9 @@ The NETCONF idle timeout defaults to 3600 seconds. Set it to 0 to disable idle e
 
 ## Take a photo with NETCONF
 
-The agent advertises [lsi-camera.yang](yang/lsi-camera.yang), revision
+The agent advertises [lsi-camera.yang](mobile/yang/lsi-camera.yang), revision
 2022-03-07, from Lightside Instruments' lsi-camera 1.0 release. Its
-[license](yang/lsi-camera.LICENSE) accompanies the model. The data is
+[license](mobile/yang/lsi-camera.LICENSE) accompanies the model. The data is
 read-only. Use `<get>` to retrieve it. There is no capture RPC.
 
 Start the agent and list the detected cameras in yangcli, even when
@@ -109,6 +111,137 @@ Path("photo.jpg").write_bytes(base64.b64decode(text))
 PY
 ```
 
+## Configure a camera
+
+[lsi-camera-settings.yang](mobile/yang/lsi-camera-settings.yang) adds writable
+settings under `/camera-settings/camera`. Choose a name from
+`/cameras/camera/name`. The following two RPCs set the rear camera to
+midrange focus, ISO 200, 1/125 second and 1.5× zoom. Send the second RPC
+after the first returns `<ok/>`.
+
+```xml
+<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="10">
+  <edit-config>
+    <target><candidate/></target>
+    <config>
+      <camera-settings xmlns="urn:lsi:params:xml:ns:yang:lsi-camera-settings">
+        <camera>
+          <name>rear</name>
+          <resolution>1920x1080</resolution>
+          <manual-focus>500</manual-focus>
+          <manual-exposure>
+            <iso>200</iso>
+            <shutter-speed>8000</shutter-speed>
+          </manual-exposure>
+          <zoom-percent>150</zoom-percent>
+        </camera>
+      </camera-settings>
+    </config>
+  </edit-config>
+</rpc>
+```
+
+```xml
+<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="11">
+  <commit/>
+</rpc>
+```
+
+- `manual-focus` ranges from 0 (farthest) to 1000 (nearest). Delete the
+  leaf for automatic focus. Fixed-focus cameras cannot apply manual focus.
+- `manual-exposure` requires both ISO and shutter duration in microseconds
+  (1 to 1,000,000). Delete the container for automatic exposure.
+- `zoom-percent` defaults to 100 (1×). The camera determines the maximum.
+
+Read the running settings with `<get-config><source><running/></source></get-config>`
+without taking a photo. Settings apply to all clients on the next capture
+after commit. They never enable sharing. The phone checks hardware limits
+at capture time, so a valid configuration can still yield no image.
+To reset the rear camera, replace the entire `<camera>` element in the
+edit above with the following element and commit again.
+
+```xml
+<camera xmlns:nc="urn:ietf:params:xml:ns:netconf:base:1.0" nc:operation="delete">
+  <name>rear</name>
+</camera>
+```
+
+Restarting the agent clears all camera settings.
+
+### Select the capture resolution
+
+The desired `resolution` defaults to `1920x1080` pixels per camera. Query
+the read-only sizes in yangcli before choosing a different size.
+
+```
+xget /cameras/camera[name='rear']/supported-resolution
+xget /cameras/camera[name='front']/supported-resolution
+```
+
+These queries work with sharing off and do not take photos. Set
+`/camera-settings/camera[name='rear']/resolution` to a listed string such
+as `1280x720` and commit. Deleting the leaf restores the default. When
+1080p is unavailable, the agent chooses the size nearest to 1920×1080
+by width and height. Other unsupported requests are rejected.
+
+Dimensions precede JPEG display rotation. Android reports JPEG sizes up
+to the desktop viewer's 24 megapixel limit. iPhone reports supported
+capture presets. The 4 MiB limit per encoded image still applies, so
+choose a smaller size if a high-resolution image exceeds that limit.
+
+### Focus by distance
+
+Query each lens independently. The first three queries work without camera
+sharing. Read the final value after requesting a photo.
+
+```
+xget /cameras/camera[name='rear']/focus-calibration
+xget /cameras/camera[name='rear']/minimum-focus-distance-mm
+xget /cameras/camera[name='rear']/supported-focus-distance-mm
+xget /cameras/camera[name='rear']/last-focus-distance-mm
+```
+
+Set `focus-distance-mm` under the selected `camera-settings/camera` entry
+to a whole number of millimetres, such as 500 for half a metre. Set 0 for
+infinity. Remove `manual-focus` in the same edit if it is present. Omit
+both leaves for autofocus. Commit to apply the setting on the next photo.
+
+Android converts millimetres to diopters using 1000 divided by the
+distance, with 0 diopters for infinity. The agent generates nominal
+presets from the lens range, including its nearest whole millimetre.
+Other distances at or beyond the minimum are accepted. The actual
+position can differ due to camera calibration and actuator resolution.
+The readback comes from the capture result and does not measure object
+distance. Uncalibrated lenses and iPhone cameras retain position control
+without a physical distance list.
+
+### Read back autofocus
+
+Leave `manual-focus` unset and request an image. Then use yangcli to
+read the lens position observed during that capture.
+
+```
+xget /cameras/camera[name='rear']/last-focus
+```
+
+The read-only `last-focus` leaf belongs to `lsi-camera-settings` and
+uses the same 0–1000 scale as `manual-focus`. Copy the value into
+`manual-focus` for the same camera and commit to reuse that position.
+Reading this leaf alone does not open the camera. The value reflects
+the latest successful capture by any client, including manual captures.
+It is absent before the first capture, after sharing changes, or when
+the camera provides no usable focus measurement.
+
+Committing a new focus target leaves the previous reading in place until
+the next successful image request. With manual focus on Android, the app
+discards preview frames while the lens moves and waits for stable readings
+before requesting the JPEG. A camera may round to a supported lens position,
+so the observed value can differ slightly from the target.
+
+Android uses the JPEG capture result. iPhone samples the lens position in
+the capture callback. Neither measurement guarantees autofocus has
+finished or that the subject is sharp.
+
 ## Architecture
 
 The native worker starts one yuma123 agent. Its socket named `s` in the app's private directory trusts the local SSH subsystem and must never be exposed directly. The transport permits up to four simultaneous connections, one session channel per connection and only the netconf subsystem. The server imposes a 15-second deadline through authentication and subsystem selection. The C API also retains a private-only entry point for tests.
@@ -171,7 +304,8 @@ timeout 18 python3 mobile/test_agent.py build/host/smoke "$PWD/../yuma123-2.15/n
 ```
 
 The test simulates a trusted subsystem inside a temporary directory. It checks NETCONF 1.0 hello, get, close-session, shutdown and restart. The host smoke executable uses synthetic binary fixtures to check camera
-advertisement, name-only queries, filtered image reads, fresh data, slow readers,
+advertisement, capability queries, settings validation, commit and reset,
+focus readback, filtered image reads, fresh data, slow readers,
 revocation during capture and sharing reset on restart. The second session sends hello and get in a
 single write. Verify actual JPEG capture on a phone using the RPC above. To exercise the Android module selection after building the APK, pass "$PWD/app/build/generated/yangAssets/modules" as the final argument.
 

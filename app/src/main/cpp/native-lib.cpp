@@ -15,7 +15,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *jvm, void *) {
     if (!local) return JNI_ERR;
     camera = static_cast<jclass>(env->NewGlobalRef(local));
     if (!camera) return JNI_ERR;
-    capture = env->GetStaticMethodID(camera, "capture", "(I)[B");
+    capture = env->GetStaticMethodID(camera, "capture", "(IIIIIIII[I)[B");
     if (!capture) return JNI_ERR;
     return JNI_VERSION_1_6;
 }
@@ -91,6 +91,20 @@ Java_com_lsi_netconfd_NativeAgent_ipv4Interfaces(JNIEnv *env, jobject) {
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_lsi_netconfd_NativeAgent_cameraFocusRange(JNIEnv *, jobject, jint lens,
+                                                   jint calibration, jint minimum) {
+    ym_camera_focus_range(lens, calibration, minimum);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_lsi_netconfd_NativeAgent_cameraResolutions(JNIEnv *env, jobject, jint lens, jstring sizes) {
+    const char *values = env->GetStringUTFChars(sizes, nullptr);
+    if (!values) return;
+    ym_camera_resolutions(lens, values);
+    env->ReleaseStringUTFChars(sizes, values);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_lsi_netconfd_NativeAgent_cameraInventory(JNIEnv *, jobject, jint lenses) {
     ym_camera_inventory(lenses);
 }
@@ -100,14 +114,24 @@ Java_com_lsi_netconfd_NativeAgent_shareCameras(JNIEnv *, jobject, jint lenses) {
     ym_camera_enable(lenses);
 }
 
-extern "C" int ym_capture_jpeg(int lens, unsigned char **bytes) {
+extern "C" int ym_capture_jpeg(int lens, const ym_camera_settings *settings,
+                    int *observed_focus, unsigned char **bytes) {
     JNIEnv *env = nullptr;
     bool attach = vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_EDETACHED;
     if (attach && vm->AttachCurrentThread(&env, nullptr) != JNI_OK) return 0;
     if (!env) return 0;
-    auto data = static_cast<jbyteArray>(env->CallStaticObjectMethod(camera, capture, lens));
+    jintArray focus = env->NewIntArray(2);
+    if (!focus) {
+        env->ExceptionClear();
+        if (attach) vm->DetachCurrentThread();
+        return 0;
+    }
+    auto data = static_cast<jbyteArray>(env->CallStaticObjectMethod(
+        camera, capture, lens, settings->focus, settings->iso, settings->shutter_us,
+        settings->zoom_percent, settings->width, settings->height, settings->focus_mm, focus));
     int size = 0;
     if (!env->ExceptionCheck() && data) {
+        env->GetIntArrayRegion(focus, 0, 2, observed_focus);
         int length = env->GetArrayLength(data);
         if (length > 0 && length <= 4 * 1024 * 1024) {
             *bytes = static_cast<unsigned char *>(malloc(length));
@@ -118,6 +142,7 @@ extern "C" int ym_capture_jpeg(int lens, unsigned char **bytes) {
         }
         env->DeleteLocalRef(data);
     }
+    env->DeleteLocalRef(focus);
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         size = 0;

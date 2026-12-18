@@ -177,6 +177,8 @@ struct AgentView: View {
             let rear = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
             let front = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front)
             available = (rear == nil ? 0 : Int32(YM_REAR)) | (front == nil ? 0 : Int32(YM_FRONT))
+            reportResolutions(rear, lens: Int32(YM_REAR))
+            reportResolutions(front, lens: Int32(YM_FRONT))
             ym_camera_inventory(available)
             let result = ym_start_configured(modules.path, directory.path, key, Int32(number),
                                        password, Int32(password.utf8.count), seconds)

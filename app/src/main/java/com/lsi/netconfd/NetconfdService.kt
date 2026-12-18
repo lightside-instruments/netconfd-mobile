@@ -16,6 +16,8 @@ internal object NativeAgent {
     external fun startAgent(modules: String, dir: String, key: String, port: Int,
                             password: ByteArray, idleTimeout: Int): Int
     external fun stopAgent()
+    external fun cameraFocusRange(lens: Int, calibration: Int, minimum: Int)
+    external fun cameraResolutions(lens: Int, sizes: String)
     external fun cameraInventory(lenses: Int)
     external fun shareCameras(lenses: Int)
     external fun agentStatus(): Int

@@ -87,6 +87,8 @@ static void *run(void *password) {
         ncx_module_t *camera = NULL;
         if (!r) r = ncxmod_load_module((const xmlChar *)"lsi-camera", NULL,
                                         &agt_get_profile()->agt_savedevQ, &camera);
+        if (!r) r = ncxmod_load_module((const xmlChar *)"lsi-camera-settings", NULL,
+                                        &agt_get_profile()->agt_savedevQ, NULL);
         if (!r) r = agt_init2();
         if (!r) r = ym_camera_init(camera);
         if (!r) {

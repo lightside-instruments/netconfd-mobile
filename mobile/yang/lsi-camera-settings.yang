@@ -1,0 +1,149 @@
+module lsi-camera-settings {
+  yang-version 1.1;
+  namespace "urn:lsi:params:xml:ns:yang:lsi-camera-settings";
+  prefix camera-settings;
+
+  import lsi-camera { prefix camera; }
+
+  organization "Lightside Instruments AS";
+  description
+    "Per-camera settings for images provided by lsi-camera. Settings
+     apply on the next capture after commit and do not grant access.
+     Hardware limits are checked at capture time. An unsupported
+     setting can prevent the image from being returned.";
+
+  revision 2026-12-18 {
+    description "Initial version.";
+  }
+
+  typedef resolution {
+    type string {
+      pattern '[1-9][0-9]{0,4}x[1-9][0-9]{0,4}';
+    }
+    description "Image width and height in pixels before display rotation.";
+  }
+
+  typedef focus-distance {
+    type uint32 { range "0..2147483647"; }
+    units "millimetres";
+    description "Nominal lens focus distance. Zero means infinity.";
+  }
+
+  typedef focus-position {
+    type uint16 {
+      range "0..1000";
+    }
+    description "Normalized lens position from farthest (0) to nearest (1000).";
+  }
+
+  augment "/camera:cameras/camera:camera" {
+    description "Capture feedback for each shared camera.";
+    leaf-list supported-resolution {
+      config false;
+      type resolution;
+      description
+        "Available capture sizes for this camera. Reading this list
+         does not require sharing or trigger a photo.";
+    }
+    leaf focus-calibration {
+      config false;
+      type enumeration {
+        enum uncalibrated;
+        enum approximate;
+        enum calibrated;
+      }
+      description "Accuracy of the camera's physical focus scale.";
+    }
+    leaf minimum-focus-distance-mm {
+      config false;
+      type focus-distance;
+      description "Nearest selectable whole millimetre for physical focus.";
+    }
+    leaf-list supported-focus-distance-mm {
+      config false;
+      type focus-distance;
+      description
+        "Selectable presets derived from the camera's focus range,
+         including infinity (0). These are nominal targets, not
+         individually measured lens stops. Absent without physical control.";
+    }
+    leaf last-focus-distance-mm {
+      config false;
+      type focus-distance;
+      description
+        "Focus distance reported for the last photo, rounded to millimetres.
+         Accuracy depends on focus-calibration. Does not measure subject range.";
+    }
+    leaf last-focus {
+      config false;
+      type focus-position;
+      description
+        "Lens position observed at the last successful capture during
+         this sharing period, including automatic focus. Absent if
+         unavailable. Reading this leaf alone never takes a photo.";
+    }
+  }
+
+  container camera-settings {
+    description "Capture preferences for this agent run.";
+    list camera {
+      key "name";
+      description "Delete the entry to restore automatic capture.";
+      leaf name {
+        type string {
+          pattern 'rear|front';
+        }
+        description "Camera name as reported by /cameras/camera/name.";
+      }
+      leaf resolution {
+        type resolution;
+        default "1920x1080";
+        description
+          "Desired JPEG size from this camera's supported-resolution
+           list. If 1920x1080 is unavailable, the default selects the
+           nearest supported width and height.";
+      }
+      leaf manual-focus {
+        type focus-position;
+        description
+          "Normalized lens position from the farthest focus (0) to the
+           nearest (1000). Omit for automatic or fixed focus.";
+      }
+      leaf focus-distance-mm {
+        type focus-distance;
+        must "not(../manual-focus)";
+        description
+          "Set physical focus to infinity (0) or any whole millimetre
+           at or beyond minimum-focus-distance-mm. Requires physical
+           control. Omit both focus leaves for autofocus.";
+      }
+      container manual-exposure {
+        presence "Disable automatic exposure.";
+        description "Set both sensitivity and exposure time manually.";
+        leaf iso {
+          type uint32 {
+            range "1..2147483647";
+          }
+          mandatory true;
+          description "ISO sensitivity supported by the sensor.";
+        }
+        leaf shutter-speed {
+          type uint32 {
+            range "1..1000000";
+          }
+          units "microseconds";
+          mandatory true;
+          description "Exposure duration. For example, 8000 is 1/125 s.";
+        }
+      }
+      leaf zoom-percent {
+        type uint16 {
+          range "100..65535";
+        }
+        units "percent";
+        default "100";
+        description "Centered zoom factor, with 100 for 1x and 200 for 2x.";
+      }
+    }
+  }
+}

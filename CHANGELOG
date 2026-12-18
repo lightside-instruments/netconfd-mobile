@@ -1,4 +1,18 @@
-netconfd-mobile (0.3) UNRELEASED; urgency=medium
+netconfd-mobile (0.4) trixie; urgency=medium
+
+  * Added the lsi-camera-settings YANG module for per-camera focus,
+    exposure time, ISO sensitivity, zoom and JPEG resolution.
+  * Report supported image sizes and default to 1920x1080 where available.
+  * Report the focus position observed during the last capture.
+  * Added Android focus control in millimetres, distance presets and
+    calibration reporting for cameras with a physical focus scale.
+  * Wait for the Android lens to settle before manual-focus captures.
+  * Added tests for configuration changes, camera capabilities, focus
+    conversion, readback and reset on restart.
+
+ -- Vladimir Vassilev <vladimir@lightside-instruments.com>  Fri, 18 Dec 2026 20:18:14 +0100
+
+netconfd-mobile (0.3) trixie; urgency=medium
 
   * Added the lsi-camera YANG module and JPEG capture using Android
     Camera2 and iPhone AVFoundation.
@@ -12,7 +26,7 @@ netconfd-mobile (0.3) UNRELEASED; urgency=medium
 
  -- Vladimir Vassilev <vladimir@lightside-instruments.com>  Fri, 18 Dec 2026 15:52:29 +0100
 
-netconfd-mobile (0.2) UNRELEASED; urgency=medium
+netconfd-mobile (0.2) trixie; urgency=medium
 
   * Changed the SSH username from instrument to netconf and configured
     netconf as the yuma123 superuser.
@@ -29,7 +43,7 @@ netconfd-mobile (0.2) UNRELEASED; urgency=medium
 
  -- Vladimir Vassilev <vladimir@lightside-instruments.com>  Fri, 18 Dec 2026 15:04:15 +0100
 
-netconfd-mobile (0.1) UNRELEASED; urgency=medium
+netconfd-mobile (0.1) trixie; urgency=medium
 
   * Renamed the project from netconfd-android to netconfd-mobile.
   * Embedded the yuma123 2.15 NETCONF agent and bundled its YANG modules.
